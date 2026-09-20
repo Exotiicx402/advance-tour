@@ -1,0 +1,4 @@
+import {NextResponse} from 'next/server';
+import {createClient,supabaseConfigured} from '@/lib/supabase/server';
+import {googleConfigured} from '@/lib/google';
+export async function GET(request:Request){const url=new URL(request.url);if(!supabaseConfigured()||!googleConfigured())return NextResponse.redirect(new URL('/login?error=setup',url.origin));const db=await createClient();const {data,error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:url.origin+'/auth/callback',scopes:'https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.calendarlist.readonly',queryParams:{access_type:'offline',prompt:'consent'},skipBrowserRedirect:true}});if(error||!data.url)return NextResponse.redirect(new URL('/login?error=google',url.origin));return NextResponse.redirect(data.url)}

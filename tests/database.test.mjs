@@ -1,0 +1,62 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+
+test('PostgreSQL migration enforces membership, advancing requirements, and atomic revision guards',async()=>{
+ const db=new PGlite();
+ try{
+ await db.exec(`
+ create role authenticated;
+ create role anon;
+ create schema auth;
+ create table auth.users(id uuid primary key);
+ insert into auth.users values('00000000-0000-0000-0000-000000000001'),('00000000-0000-0000-0000-000000000002');
+ create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb $$;
+ create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;
+ grant usage on schema auth to authenticated;
+ grant execute on all functions in schema auth to authenticated;
+ create schema storage;
+ create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint);
+ create table storage.objects(id uuid default gen_random_uuid(),bucket_id text,name text,metadata jsonb);
+ alter table storage.objects enable row level security;
+ create function storage.foldername(name text) returns text[] language sql immutable as $$ select string_to_array(name,'/') $$;
+ grant usage on schema storage to authenticated;
+ grant select,insert on storage.objects to authenticated;
+ `);
+ await db.exec(await readFile(new URL('../supabase/migrations/20260920000000_advance_workspace.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../supabase/migrations/20260920001000_google_oauth.sql',import.meta.url),'utf8'));
+ await db.exec(await readFile(new URL('../supabase/migrations/20260920031944_harden_workspace_functions.sql',import.meta.url),'utf8'));
+ await db.exec(`insert into public.workspace_members(email,role) values('owner@example.test','owner'),('team@example.test','team');`);
+ const login=async(email)=>{await db.exec('reset role');await db.query("select set_config('request.jwt.claims',$1,false)",[JSON.stringify({email,sub:'00000000-0000-0000-0000-000000000001'})]);await db.exec('set role authenticated')};
+ const show={id:'test',status:'not-advanced',checks:Array(13).fill(false)};
+ await login('owner@example.test');
+ await db.exec("insert into public.calendar_connections(user_id,account_email,encrypted_refresh_token) values('00000000-0000-0000-0000-000000000001','owner@example.test','ciphertext')");
+ await assert.rejects(db.exec("insert into public.calendar_connections(user_id,account_email,encrypted_refresh_token) values('00000000-0000-0000-0000-000000000002','other@example.test','ciphertext')"),/row-level security/);
+ await db.query('insert into public.shows(id,data) values($1,$2)',['test',show]);
+ await assert.rejects(db.query('select public.update_tour_show($1,$2,$3,$4)',['test',1,{...show,status:'advanced'},'Advanced']),/INVALID_SHOW/);
+ const green={...show,status:'advanced',checks:Array(13).fill(true)};
+ await db.query('select public.update_tour_show($1,$2,$3,$4)',['test',1,green,'Show marked advanced.']);
+ const saved=(await db.query('select data,revision from public.shows')).rows[0];
+ assert.equal(saved.revision,2);assert.equal(saved.data.advancedBy,'owner@example.test');
+ assert.equal((await db.query('select count(*)::int as count from public.activity')).rows[0].count,1);
+ await assert.rejects(db.query('select public.update_tour_show($1,$2,$3,$4)',['test',1,show,'Stale edit']),/REVISION_CONFLICT/);
+ assert.equal((await db.query('select count(*)::int as count from public.activity')).rows[0].count,1);
+ await assert.rejects(db.query("update public.shows set data=$1 where id='test'",[show]),/permission denied/);
+ await login('team@example.test');
+ assert.equal((await db.query('select * from public.shows')).rows.length,1);
+ await assert.rejects(db.exec("insert into public.settings(id,value) values('calendarId','another')"),/row-level security/);
+ await db.exec("insert into public.settings(id,value) values('notifications','false')");
+ await login('outsider@example.test');
+ assert.equal((await db.query('select * from public.calendar_connections')).rows.length,0);
+ assert.equal((await db.query('select * from public.shows')).rows.length,0);
+ await assert.rejects(db.query('select public.update_tour_show($1,$2,$3,$4)',['test',2,show,'Unauthorized']),/NOT_AUTHORIZED/);
+ await assert.rejects(db.query('insert into public.shows(id,data) values($1,$2)',['other',{...show,id:'other'}]),/row-level security/);
+ await assert.rejects(db.exec("insert into storage.objects(bucket_id,name) values('tour-files','00000000-0000-0000-0000-000000000001/test')"),/row-level security/);
+ await login('owner@example.test');
+ await db.exec("insert into storage.objects(bucket_id,name,metadata) values('tour-files','00000000-0000-0000-0000-000000000001/test','{\"size\":12}')");
+ await db.query('select public.register_tour_file($1,$2,$3,$4,$5)',['test','Rider','rider.pdf',12,'00000000-0000-0000-0000-000000000001/test']);
+ assert.equal((await db.query('select version from public.files')).rows[0].version,1);
+ await assert.rejects(db.query('select public.register_tour_file($1,$2,$3,$4,$5)',['test','Rider','missing.pdf',12,'00000000-0000-0000-0000-000000000001/missing']),/UPLOAD_NOT_FOUND/);
+ }finally{await db.close()}
+});

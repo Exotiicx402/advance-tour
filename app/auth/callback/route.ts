@@ -6,7 +6,7 @@ export async function GET(request:Request){const url=new URL(request.url),code=u
  const redirect=(path:string)=>NextResponse.redirect(new URL(path,url.origin));
  if(!supabaseConfigured())return redirect('/login?error=setup');
  const db=await createClient();
- const result=code?await db.auth.exchangeCodeForSession(code):tokenHash&&['magiclink','invite','email'].includes(url.searchParams.get('type')||'')?await db.auth.verifyOtp({token_hash:tokenHash,type:url.searchParams.get('type') as EmailOtpType}):null;
+ const result=code?await db.auth.exchangeCodeForSession(code):tokenHash&&['magiclink','invite','email','signup'].includes(url.searchParams.get('type')||'')?await db.auth.verifyOtp({token_hash:tokenHash,type:url.searchParams.get('type') as EmailOtpType}):null;
  if(!result||result.error||!result.data.user)return redirect('/login?error=expired');
  const user=result.data.user;
  const {data:membership,error:membershipError}=await db.from('workspace_members').select('role').eq('email',user.email?.toLowerCase()||'').maybeSingle();

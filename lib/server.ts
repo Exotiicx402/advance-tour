@@ -11,7 +11,7 @@ export async function authorize(req:Request):Promise<TourContext>{
  if(error||!data.user)throw new ApiError(401,'Sign in to save changes.');
  const email=data.user.email?.toLowerCase();if(!email)throw new ApiError(403,'An email address is required.');
  const membership=check(await db.from('workspace_members').select('role').eq('email',email).maybeSingle());
- if(!membership)throw new ApiError(403,'Your account has not been invited to the Cassian workspace.');
+ if(!membership)throw new ApiError(403,'Your workspace access could not be set up. Please sign in again.');
  return{db,userId:data.user.id,email,displayName:data.user.user_metadata?.full_name||email,role:membership.role};
 }
 export function failure(e:unknown){console.error(e instanceof Error?e.message:'Request failed');return Response.json({error:e instanceof ApiError?e.message:'Unable to complete this request. Your changes have not been saved. Please try again.'},{status:e instanceof ApiError?e.status:503,headers:{'Cache-Control':'private, no-store'}})}

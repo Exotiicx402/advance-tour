@@ -58,5 +58,20 @@ test('PostgreSQL migration enforces membership, advancing requirements, and atom
  await db.query('select public.register_tour_file($1,$2,$3,$4,$5)',['test','Rider','rider.pdf',12,'00000000-0000-0000-0000-000000000001/test']);
  assert.equal((await db.query('select version from public.files')).rows[0].version,1);
  await assert.rejects(db.query('select public.register_tour_file($1,$2,$3,$4,$5)',['test','Rider','missing.pdf',12,'00000000-0000-0000-0000-000000000001/missing']),/UPLOAD_NOT_FOUND/);
+ await db.exec('reset role');
+ await db.exec("update public.shows set data=data || '{\"calendarSnapshot\":{\"private\":true},\"calendarId\":\"private-calendar\"}'::jsonb");
+ await db.exec(await readFile(new URL('../supabase/migrations/20261012035630_public_readonly_demo.sql',import.meta.url),'utf8'));
+ await db.exec('set role anon');
+ const demo=(await db.query('select public.read_tour_demo() as data')).rows[0].data;
+ assert.equal(demo.shows.length,1);
+ assert.equal(demo.shows[0].id,'test');
+ assert.equal(demo.shows[0].calendarSnapshot,undefined);
+ assert.equal(demo.shows[0].calendarId,undefined);
+ assert.equal(demo.shows[0].advancedBy,undefined);
+ assert.equal(demo.files.length,1);
+ assert.equal(demo.files[0].key,undefined);
+ for(const table of ['shows','workspace_members','calendar_connections','settings'])await assert.rejects(db.exec('select * from public.'+table),/permission denied/);
+ await assert.rejects(db.query('select public.update_tour_show($1,$2,$3,$4)',['test',2,show,'Unauthorized']),/permission denied/);
+ await assert.rejects(db.exec("insert into storage.objects(bucket_id,name) values('tour-files','test')"),/permission denied/);
  }finally{await db.close()}
 });

@@ -5,6 +5,7 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, view
 
 export const metadata: Metadata = {
   title: "Advance — Cassian Tour",
+  robots: { index: false, follow: false },
   description: "Cassian tour advancing, calendar, riders, and venue coordination.",
   other: {
     "codex-preview": "development",
